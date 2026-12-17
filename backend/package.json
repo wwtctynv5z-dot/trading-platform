@@ -1,0 +1,16 @@
+{
+  "name": "hsbc-backend",
+  "version": "1.0.0",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "cors": "^2.8.5",
+    "twilio": "^4.19.0",
+    "@sendgrid/mail": "^7.7.0",
+    "web-push": "^3.6.6",
+    "dotenv": "^16.3.1"
+  }
+}
