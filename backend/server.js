@@ -25,7 +25,7 @@ let settings = {
 let messages = [];
 
 // --- Route d'accueil ---
-app.get('/', (req, res) => {
+app.get('/api/status', (req, res) => {
   res.json({
     status: 'HSBC Support Backend actif',
     sendgridConfigured: hasSendGrid,
@@ -148,7 +148,10 @@ app.delete('/api/messages/:id', (req, res) => {
   messages = messages.filter(m => String(m.id) !== String(req.params.id));
   res.json({ success: true });
 });
-
+// --- Servir le frontend HSBC (index.html, manifest.json, sw.js) ---
+const path = require('path');
+const frontendPath = path.join(__dirname, '..');
+app.use(express.static(frontendPath));
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`HSBC Support Backend démarré sur le port ${PORT}`);
