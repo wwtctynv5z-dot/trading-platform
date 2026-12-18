@@ -158,29 +158,30 @@ body{font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;background:
 <div class="admin-modal" id="adminModal">
   <div class="admin-panel">
     <div class="admin-header">
-      <div class="admin-title"><i class="fas fa-shield-alt"></i> Administration</div>
+      <div class="admin-title"><i class="fas fa-shield-alt"></i> Administration HSBC</div>
       <button class="admin-close" onclick="closeAdmin()"><i class="fas fa-times"></i></button>
     </div>
     <div class="admin-tabs">
       <button class="admin-tab active" onclick="switchAdminTab(this,'send')">Envoyer</button>
       <button class="admin-tab" onclick="switchAdminTab(this,'history')">Historique</button>
+      <button class="admin-tab" onclick="switchAdminTab(this,'settings')">Paramètres HSBC</button>
     </div>
+
+    <!-- ENVOI -->
     <div id="tab-send">
       <div class="form-group">
         <label class="form-label">Type de message</label>
         <select class="form-select" id="msgType">
-          <option value="sms">SMS</option>
-          <option value="email">Email</option>
-          <option value="push">Push</option>
+          <option value="email">Email automatique HSBC</option>
           <option value="banner">Bannière in-app</option>
         </select>
       </div>
       <div class="form-group">
-        <label class="form-label">Destinataire</label>
-        <input type="text" class="form-input" id="msgRecipient" placeholder="+33 6 12 34 56 78 ou email">
+        <label class="form-label">Destinataire (email)</label>
+        <input type="email" class="form-input" id="msgRecipient" placeholder="client@exemple.com">
       </div>
       <div class="form-group">
-        <label class="form-label">Titre</label>
+        <label class="form-label">Sujet</label>
         <input type="text" class="form-input" id="msgTitle" value="Alerte HSBC">
       </div>
       <div class="form-group">
@@ -193,8 +194,32 @@ body{font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;background:
       </div>
       <button class="btn-primary" onclick="sendMessage()"><i class="fas fa-paper-plane"></i> Envoyer</button>
     </div>
+
+    <!-- HISTORIQUE -->
     <div id="tab-history" style="display:none">
       <div class="msg-list" id="msgList"></div>
+    </div>
+
+    <!-- PARAMETRES -->
+    <div id="tab-settings" style="display:none">
+      <div class="form-group">
+        <label class="form-label">Nom de l'expéditeur HSBC</label>
+        <input type="text" class="form-input" id="senderName" value="HSBC Bank">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Email expéditeur</label>
+        <input type="email" class="form-input" id="senderEmail" value="noreply@hsbc-support.com">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Préfixe du sujet</label>
+        <input type="text" class="form-input" id="subjectPrefix" value="[HSBC Support]">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Pied de page</label>
+        <textarea class="form-textarea" id="footer">Ceci est un message automatisé de HSBC Bank.</textarea>
+      </div>
+      <button class="btn-primary" onclick="saveSettings()"><i class="fas fa-save"></i> Enregistrer les paramètres</button>
+      <button class="btn-secondary" onclick="loadSettings()"><i class="fas fa-sync"></i> Recharger depuis le serveur</button>
     </div>
   </div>
 </div>
@@ -203,20 +228,27 @@ body{font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;background:
 <div class="loading-overlay" id="loading"><div class="spinner"></div></div>
 
 <script>
-// ⚠️ REMPLACE PAR L'URL RAILWAY APRÈS DÉPLOIEMENT
-const API_URL = 'http://localhost:3000';
+const API_URL = 'https://hsbc-backend-joaf.onrender.com';
 
 let messages = JSON.parse(localStorage.getItem('hsbc_messages') || '[]');
 
-function openAdmin(){document.getElementById('adminModal').classList.add('open');renderHistory();}
+function openAdmin(){
+  document.getElementById('adminModal').classList.add('open');
+  renderHistory();
+  loadSettings();
+}
 function closeAdmin(){document.getElementById('adminModal').classList.remove('open');}
+
 function switchAdminTab(el,tab){
   document.querySelectorAll('.admin-tab').forEach(t=>t.classList.remove('active'));
   el.classList.add('active');
   document.getElementById('tab-send').style.display=tab==='send'?'block':'none';
   document.getElementById('tab-history').style.display=tab==='history'?'block':'none';
+  document.getElementById('tab-settings').style.display=tab==='settings'?'block':'none';
   if(tab==='history')renderHistory();
+  if(tab==='settings')loadSettings();
 }
+
 function updatePreview(){
   const t=document.getElementById('msgTitle').value;
   const b=document.getElementById('msgBody').value;
@@ -231,41 +263,73 @@ async function sendMessage(){
   const recipient=document.getElementById('msgRecipient').value.trim();
   const title=document.getElementById('msgTitle').value.trim();
   const body=document.getElementById('msgBody').value.trim();
+
   if(!recipient){showToast('Destinataire requis','error');return;}
   if(!body){showToast('Message vide','error');return;}
 
+  if(type==='banner'){
+    showInAppNotification(title,body);
+    showToast('Bannière affichée');
+    return;
+  }
+
   document.getElementById('loading').classList.add('show');
 
-  const msg={id:Date.now(),type,recipient,title,body,status:'pending',date:new Date().toLocaleString('fr-FR')};
-  messages.unshift(msg);saveMessages();renderHistory();
-
   try{
-    let res;
-    if(type==='sms'){
-      res=await fetch(`${API_URL}/api/send-sms`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to:recipient,body:`${title}\n${body}`})});
-    }else if(type==='email'){
-      res=await fetch(`${API_URL}/api/send-email`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to:recipient,subject:title,text:body})});
-    }else if(type==='push'){
-      res=await fetch(`${API_URL}/api/push/send`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title,body})});
-    }else{
-      showInAppNotification(title,body);
-      msg.status='sent';saveMessages();renderHistory();
-      document.getElementById('loading').classList.remove('show');
-      showToast('Bannière affichée');return;
-    }
+    const res=await fetch(`${API_URL}/api/send-email`,{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({to:recipient,subject:title,text:body})
+    });
     const data=await res.json();
     document.getElementById('loading').classList.remove('show');
+
     if(data.success){
-      msg.status='sent';saveMessages();renderHistory();
-      showToast('Message envoyé ✓');
+      showToast(data.demo?'Email enregistré (mode démo)':'Email HSBC envoyé ✓');
+      const msg={id:Date.now(),type:'email',recipient,title,body,status:'sent',date:new Date().toLocaleString('fr-FR')};
+      messages.unshift(msg);saveMessages();renderHistory();
       showInAppNotification(title,body);
     }else{
-      msg.status='failed';saveMessages();renderHistory();
       showToast('Échec: '+(data.error||'erreur'),'error');
     }
   }catch(err){
     document.getElementById('loading').classList.remove('show');
-    msg.status='failed';saveMessages();renderHistory();
+    showToast('Serveur injoignable (Render en veille ?)','error');
+  }
+}
+
+async function loadSettings(){
+  try{
+    const res=await fetch(`${API_URL}/api/settings`);
+    const data=await res.json();
+    if(data.success && data.settings){
+      document.getElementById('senderName').value=data.settings.senderName||'';
+      document.getElementById('senderEmail').value=data.settings.senderEmail||'';
+      document.getElementById('subjectPrefix').value=data.settings.subjectPrefix||'';
+      document.getElementById('footer').value=data.settings.footer||'';
+    }
+  }catch(e){}
+}
+
+async function saveSettings(){
+  document.getElementById('loading').classList.add('show');
+  try{
+    const res=await fetch(`${API_URL}/api/settings`,{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({
+        senderName:document.getElementById('senderName').value,
+        senderEmail:document.getElementById('senderEmail').value,
+        subjectPrefix:document.getElementById('subjectPrefix').value,
+        footer:document.getElementById('footer').value
+      })
+    });
+    const data=await res.json();
+    document.getElementById('loading').classList.remove('show');
+    if(data.success) showToast('Paramètres HSBC enregistrés ✓');
+    else showToast('Erreur sauvegarde','error');
+  }catch(e){
+    document.getElementById('loading').classList.remove('show');
     showToast('Serveur injoignable','error');
   }
 }
