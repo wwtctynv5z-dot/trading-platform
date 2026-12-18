@@ -1,44 +1,38 @@
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
-const sgMail = require('@sendgrid/mail');
+const path = require('path');
 
 const app = express();
 app.use(cors());
 app.use(express.json());
 
-// --- Configuration SendGrid (optionnelle au démarrage) ---
-const hasSendGrid = process.env.SENDGRID_API_KEY &&
-  process.env.SENDGRID_API_KEY.startsWith('SG.');
-if (hasSendGrid) {
-  sgMail.setApiKey(process.env.SENDGRID_API_KEY);
-}
+const hasBrevo = !!process.env.BREVO_API_KEY;
 
-// --- Stockage en mémoire des messages / settings ---
 let settings = {
   senderName: process.env.HSBC_SENDER_NAME || 'HSBC Bank',
-  senderEmail: process.env.SENDGRID_FROM_EMAIL || 'noreply@hsbc-support.com',
+  senderEmail: process.env.BREVO_SENDER_EMAIL || 'hsbc.support.973@gmail.com',
   subjectPrefix: process.env.HSBC_SUBJECT_PREFIX || '[HSBC Support]',
   footer: process.env.HSBC_FOOTER || "Ceci est un message automatisé de HSBC Bank. Ne répondez pas directement à cet email."
 };
 
 let messages = [];
 
-// --- Route d'accueil ---
+// --- Statut ---
 app.get('/api/status', (req, res) => {
   res.json({
     status: 'HSBC Support Backend actif',
-    sendgridConfigured: hasSendGrid,
+    brevoConfigured: hasBrevo,
     settings
   });
 });
 
-// --- Lire les paramètres ---
+// --- Lire paramètres ---
 app.get('/api/settings', (req, res) => {
   res.json({ success: true, settings });
 });
 
-// --- Modifier les paramètres (admin) ---
+// --- Modifier paramètres ---
 app.post('/api/settings', (req, res) => {
   const { senderName, senderEmail, subjectPrefix, footer } = req.body || {};
   if (senderName) settings.senderName = senderName;
@@ -48,7 +42,7 @@ app.post('/api/settings', (req, res) => {
   res.json({ success: true, settings });
 });
 
-// --- Envoyer un email ---
+// --- Envoyer email via Brevo ---
 app.post('/api/send-email', async (req, res) => {
   const { to, subject, text, html } = req.body || {};
 
@@ -59,7 +53,6 @@ app.post('/api/send-email', async (req, res) => {
     });
   }
 
-  // Construire l'email complet avec HSBC comme initiateur
   const finalSubject = settings.subjectPrefix + ' ' + subject;
   const finalHtml = html || `
     <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;border:1px solid #e5e7eb;border-radius:12px">
@@ -75,66 +68,53 @@ app.post('/api/send-email', async (req, res) => {
     </div>
   `;
 
-  if (!hasSendGrid) {
-    // Mode démo : on accepte quand même et on stocke
+  if (!hasBrevo) {
     const entry = {
-      id: Date.now(),
-      to,
-      subject: finalSubject,
-      text: text || '',
-      status: 'sent (demo)',
-      date: new Date().toLocaleString('fr-FR')
+      id: Date.now(), to, subject: finalSubject, text: text || '',
+      status: 'sent (demo)', date: new Date().toLocaleString('fr-FR')
     };
     messages.unshift(entry);
-    return res.json({
-      success: true,
-      demo: true,
-      message: 'Email enregistré en mode démo (SendGrid non configuré)',
-      entry
-    });
+    return res.json({ success: true, demo: true, entry });
   }
 
   try {
-    const msg = {
-      to,
-      from: {
-        email: settings.senderEmail,
-        name: settings.senderName
+    const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'api-key': process.env.BREVO_API_KEY
       },
-      replyTo: settings.senderEmail,
-      subject: finalSubject,
-      text: text || '',
-      html: finalHtml
-    };
+      body: JSON.stringify({
+        sender: { name: settings.senderName, email: settings.senderEmail },
+        to: [{ email: to }],
+        subject: finalSubject,
+        textContent: text || '',
+        htmlContent: finalHtml
+      })
+    });
 
-    const result = await sgMail.send(msg);
+    const data = await resp.json();
+
+    if (!resp.ok) {
+      throw new Error(data.message || 'Erreur Brevo');
+    }
+
     const entry = {
-      id: Date.now(),
-      to,
-      subject: finalSubject,
-      text: text || '',
-      status: 'sent',
-      statusCode: result[0].statusCode,
+      id: Date.now(), to, subject: finalSubject, text: text || '',
+      status: 'sent', messageId: data.messageId,
       date: new Date().toLocaleString('fr-FR')
     };
     messages.unshift(entry);
     res.json({ success: true, entry });
+
   } catch (error) {
     const entry = {
-      id: Date.now(),
-      to,
-      subject: finalSubject,
-      text: text || '',
-      status: 'failed',
-      error: error.message,
+      id: Date.now(), to, subject: finalSubject, text: text || '',
+      status: 'failed', error: error.message,
       date: new Date().toLocaleString('fr-FR')
     };
     messages.unshift(entry);
-    res.status(500).json({
-      success: false,
-      error: error.message,
-      details: error.response?.body || null
-    });
+    res.status(500).json({ success: false, error: error.message });
   }
 });
 
@@ -143,16 +123,17 @@ app.get('/api/messages', (req, res) => {
   res.json({ success: true, messages });
 });
 
-// --- Supprimer un message ---
+// --- Supprimer message ---
 app.delete('/api/messages/:id', (req, res) => {
   messages = messages.filter(m => String(m.id) !== String(req.params.id));
   res.json({ success: true });
 });
-// --- Servir le frontend HSBC (index.html, manifest.json, sw.js) ---
-const path = require('path');
+
+// --- Servir le frontend (index.html, manifest.json, sw.js) ---
 const frontendPath = path.join(__dirname, '..');
 app.use(express.static(frontendPath));
+
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
-  console.log(`HSBC Support Backend démarré sur le port ${PORT}`);
+  console.log(`HSBC Support Backend (Brevo) démarré sur le port ${PORT}`);
 });
